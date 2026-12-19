@@ -1,4 +1,4 @@
-export type SoundEffect = 'start' | 'fire' | 'enemyFire' | 'brick' | 'steel' | 'boom' | 'lose' | 'clear' | 'select';
+export type SoundEffect = 'start' | 'fire' | 'enemyFire' | 'brick' | 'steel' | 'boom' | 'lose' | 'clear' | 'select' | 'alarm';
 
 export class ArcadeSound {
   enabled = true;
@@ -11,7 +11,7 @@ export class ArcadeSound {
     } catch { /* The game is fully playable without browser audio. */ }
   }
 
-  play(effect: SoundEffect) {
+  play(effect: SoundEffect, fireLevel = 1) {
     const ctx = this.context;
     if (!ctx || !this.enabled || ctx.state !== 'running') return;
     const tone = (frequency: number, end: number, length: number, delay = 0, gain = .035, type: OscillatorType = 'square') => {
@@ -30,7 +30,12 @@ export class ArcadeSound {
       osc.stop(t + length + .015);
     };
     switch (effect) {
-      case 'fire': tone(210, 42, .13, 0, .045); break;
+      case 'fire': {
+        const level = Math.max(1, Math.min(4, Math.round(fireLevel)));
+        const pitch = Math.pow(1.12, level - 1);
+        tone(210 * pitch, 42 * pitch, .13, 0, .045);
+        break;
+      }
       case 'enemyFire': tone(115, 38, .09, 0, .013, 'triangle'); break;
       case 'brick': tone(88, 24, .09, 0, .037, 'sawtooth'); break;
       case 'steel': tone(1040, 480, .09, 0, .026, 'triangle'); break;
@@ -39,6 +44,7 @@ export class ArcadeSound {
       case 'start': [262, 330, 392, 523].forEach((n, i) => tone(n, n, .12, i * .085, .03)); break;
       case 'clear': [392, 494, 587, 784, 988].forEach((n, i) => tone(n, n, .2, i * .1, .032)); break;
       case 'lose': [330, 294, 247, 196, 131].forEach((n, i) => tone(n, n * .9, .26, i * .16, .035)); break;
+      case 'alarm': tone(760, 520, .12, 0, .024); tone(620, 820, .12, .15, .022); break;
     }
   }
 }

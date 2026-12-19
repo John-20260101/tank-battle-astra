@@ -160,6 +160,21 @@ function steel(ctx: Context, x: number, y: number) {
   }
 }
 
+function steelDamaged(ctx: Context, x: number, y: number) {
+  steel(ctx, x, y);
+  // A jagged dark crack down the plate makes a single surviving hit easy to read.
+  rect(ctx, '#2f3832', x + 3, y + 2, 2, 4);
+  rect(ctx, '#2f3832', x + 5, y + 5, 2, 3);
+  rect(ctx, '#2f3832', x + 7, y + 7, 2, 3);
+  rect(ctx, '#2f3832', x + 9, y + 9, 2, 4);
+  rect(ctx, '#2f3832', x + 10, y + 4, 2, 3);
+  rect(ctx, '#2f3832', x + 12, y + 6, 1, 3);
+  rect(ctx, '#2f3832', x + 4, y + 12, 3, 1);
+  rect(ctx, '#f0edd2', x + 4, y + 2, 1, 2);
+  rect(ctx, '#f0edd2', x + 9, y + 10, 1, 2);
+  rect(ctx, '#f0edd2', x + 11, y + 4, 1, 1);
+}
+
 function foliage(ctx: Context, x: number, y: number) {
   const palettes = [
     ['', '#263b27', '#304b2b', '#3c5c30', '#52733a', '#6c8844', '#85994f'],
@@ -259,7 +274,7 @@ function layer() {
   return canvas;
 }
 
-export function buildArt(map: Tile[][], masks: number[][], baseAlive: boolean, previous?: MapArt): MapArt {
+export function buildArt(map: Tile[][], masks: number[][], baseAlive: boolean, previous?: MapArt, steelHp?: number[][]): MapArt {
   const terrain = layer();
   const trees = previous?.trees ?? layer();
   const ground = previous?.ground ?? layer();
@@ -289,7 +304,7 @@ export function buildArt(map: Tile[][], masks: number[][], baseAlive: boolean, p
     for (let x = 0; x < COLS; x++) {
       switch (map[y][x]) {
         case 'b': brick(ctx, x * TILE, y * TILE, masks[y][x]); break;
-        case 's': steel(ctx, x * TILE, y * TILE); break;
+        case 's': if (steelHp && steelHp[y]?.[x] === 1) steelDamaged(ctx, x * TILE, y * TILE); else steel(ctx, x * TILE, y * TILE); break;
         case 'f': if (!previous) foliage(canopy, x * TILE, y * TILE); break;
       }
     }
@@ -352,7 +367,48 @@ const glyphs: Record<string, string> = {
   '3': '111001111001111', '4': '101101111001001', '5': '111100111001111',
   '6': '111100111101111', '7': '111001010010010', '8': '111101111101111',
   '9': '111101111001111', P: '110101110100100', '+': '000010111010000',
+  x: '101101010101101', B: '110101110101110', L: '100100100100111',
+  O: '111101101101111', C: '111100100100111', K: '101101110101101',
+  V: '101101101101010',
 };
+
+export function drawPickup(ctx: Context, kind: 'core' | 'medkit', x: number, y: number, time: number) {
+  const cx = Math.round(x), cy = Math.round(y);
+  const pulse = Math.floor(time / 0.3) % 2 === 0;
+  const ring = pulse ? '#ffe39a' : '#8a6b3c';
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+    const ox = cx + sx * 8 - (sx < 0 ? 0 : 2);
+    const oy = cy + sy * 8 - (sy < 0 ? 0 : 2);
+    rect(ctx, ring, ox, oy, 3, 2);
+    rect(ctx, ring, ox, oy, 2, 3);
+  }
+  if (kind === 'core') {
+    for (let dy = -7; dy <= 7; dy++) {
+      const w = 7 - Math.abs(dy);
+      rect(ctx, '#4b3c22', cx - w - 1, cy + dy, w * 2 + 2, 1);
+    }
+    for (let dy = -6; dy <= 6; dy++) {
+      const w = 6 - Math.abs(dy);
+      rect(ctx, pulse ? '#e8b24d' : '#c7923b', cx - w, cy + dy, w * 2, 1);
+    }
+    for (let dy = -4; dy <= 4; dy++) {
+      const w = 4 - Math.abs(dy);
+      rect(ctx, '#f8dc92', cx - w, cy + dy, w * 2, 1);
+    }
+    rect(ctx, '#fff6cf', cx - 1, cy - 3, 2, 3);
+    rect(ctx, '#fff6cf', cx - 2, cy - 1, 2, 2);
+    rect(ctx, '#fff6cf', cx, cy, 2, 3);
+    rect(ctx, '#a86f2c', cx - 1, cy + 2, 2, 1);
+  } else {
+    rect(ctx, '#4a5244', cx - 7, cy - 6, 14, 12);
+    rect(ctx, '#e9e5cf', cx - 6, cy - 5, 12, 10);
+    rect(ctx, '#c9c5ad', cx - 6, cy + 4, 12, 1);
+    rect(ctx, '#c9573f', cx - 1, cy - 4, 3, 9);
+    rect(ctx, '#c9573f', cx - 4, cy - 1, 9, 3);
+    rect(ctx, '#f08a6a', cx - 1, cy - 4, 1, 8);
+    rect(ctx, '#f08a6a', cx - 4, cy - 1, 7, 1);
+  }
+}
 
 export function pixelText(ctx: Context, text: string, x: number, y: number, color: string) {
   [...text].forEach((ch, k) => {

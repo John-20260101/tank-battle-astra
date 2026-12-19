@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PixelIcon } from './components/PixelIcon';
-import { BattleGame, initialView } from './game/engine';
-import type { GameMode, GameView } from './game/engine';
+import { BattleGame, initialView, SUPPLY_CARD_LABELS, supplyCardMaxed } from './game/engine';
+import type { GameMode, GameView, SupplyCardId, WavePreviewItem } from './game/engine';
 import type { Direction } from './game/art';
 import { ArcadeSound } from './game/sound';
+import { TelemetryLog } from './game/telemetry';
 
 const pad = (n: number, digits = 2) => String(n).padStart(digits, '0');
 const readSetting = (key: string, fallback: string) => {
@@ -17,11 +18,17 @@ const moveKeys: Record<string, Direction> = {
   KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left',
 };
 const modeLabels: Record<GameMode, [string, string]> = {
-  ready: ['准备就绪', 'STANDBY'], playing: ['战斗进行中', 'IN BATTLE'], paused: ['战斗已暂停', 'PAUSED'],
+  ready: ['准备就绪', 'STANDBY'], supply: ['战前配给', 'SUPPLY'], playing: ['战斗进行中', 'IN BATTLE'], paused: ['战斗已暂停', 'PAUSED'],
   gameover: ['战斗结束', 'GAME OVER'], cleared: ['战区已清除', 'STAGE CLEAR'],
 };
 const actionLabels: Record<GameMode, string> = {
-  ready: '开始游戏', playing: '暂停游戏', paused: '继续游戏', gameover: '重新挑战', cleared: '下一关卡',
+  ready: '开始游戏', supply: '选择配给', playing: '暂停游戏', paused: '继续游戏', gameover: '重新挑战', cleared: '下一关卡',
+};
+const waveLabel = (wave: WavePreviewItem[]) => {
+  if (!wave.length) return '下一波：无敌军增援';
+  const hunters = wave.filter(item => item.role === 'hunter').length;
+  const silvers = wave.filter(item => item.color === 'silver').length;
+  return `下一波 ${wave.length} 辆：猎手 ${hunters}、突击 ${wave.length - hunters}（含银坦克 ${silvers}）`;
 };
 
 export default function App() {
@@ -34,6 +41,7 @@ export default function App() {
   const [resetOpen, setResetOpen] = useState(false);
   const [heldKeys, setHeldKeys] = useState<Set<string>>(new Set());
   const [sound] = useState(() => new ArcadeSound());
+  const [telemetry] = useState(() => new TelemetryLog());
   const [stageIntro, setStageIntro] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameRef = useRef<BattleGame | null>(null);
@@ -44,10 +52,10 @@ export default function App() {
 
   useEffect(() => {
     if (!canvasRef.current) return;
-    const game = new BattleGame(canvasRef.current, sound, setView);
+    const game = new BattleGame(canvasRef.current, sound, setView, telemetry);
     gameRef.current = game;
     return () => { game.destroy(); gameRef.current = null; clearTimeout(introTimer.current); };
-  }, [sound]);
+  }, [sound, telemetry]);
 
   useEffect(() => {
     sound.enabled = soundOn;
@@ -90,6 +98,14 @@ export default function App() {
     canvasRef.current?.focus({ preventScroll: true });
   }, [announceStage, sound]);
 
+  const pickSupply = useCallback((card: SupplyCardId) => {
+    const game = gameRef.current;
+    if (!game) return;
+    sound.unlock();
+    if (game.chooseSupply(card)) announceStage(game.view.stage);
+    canvasRef.current?.focus({ preventScroll: true });
+  }, [announceStage, sound]);
+
   const askReset = useCallback(() => {
     if (!gameRef.current) return;
     sound.unlock();
@@ -117,6 +133,23 @@ export default function App() {
     canvasRef.current?.focus({ preventScroll: true });
   };
 
+  const exportTelemetry = useCallback(() => {
+    sound.unlock();
+    try {
+      const json = telemetry.exportJson();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `tank-telemetry-${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { /* Download is best-effort; the game keeps running. */ }
+    if (gameRef.current?.view.mode === 'playing') canvasRef.current?.focus({ preventScroll: true });
+  }, [sound, telemetry]);
+
   const markKey = useCallback((key: string, down: boolean) => {
     setHeldKeys(old => {
       if (old.has(key) === down) return old;
@@ -132,12 +165,20 @@ export default function App() {
       if (!game || resetOpen || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === 'Escape' && focusView) { setFocusView(false); return; }
       if ((e.code === 'Space' || e.code === 'Enter') && e.target instanceof HTMLButtonElement) return;
-      if (['Enter', 'NumpadEnter', 'Escape', 'KeyP', 'KeyR', 'Space', 'KeyJ', ...Object.keys(moveKeys)].includes(e.code)) e.preventDefault();
+      if (['Enter', 'NumpadEnter', 'Escape', 'KeyP', 'KeyR', 'Space', 'KeyJ', 'Digit1', 'Numpad1', 'Digit2', 'Numpad2', ...Object.keys(moveKeys)].includes(e.code)) e.preventDefault();
       else return;
       if (e.repeat) return;
       sound.unlock();
-      if (e.code === 'Enter' || e.code === 'NumpadEnter') { action(); return; }
       if (e.code === 'KeyR') { askReset(); return; }
+      if (game.view.mode === 'supply') {
+        const offer = game.view.supplyOffer;
+        if (offer) {
+          if (e.code === 'Digit1' || e.code === 'Numpad1') pickSupply(offer[0]);
+          else if (e.code === 'Digit2' || e.code === 'Numpad2') pickSupply(offer[1]);
+        }
+        return;
+      }
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') { action(); return; }
       if (e.code === 'KeyP' || e.code === 'Escape') {
         if (game.view.mode === 'playing' || game.view.mode === 'paused') action();
         return;
@@ -163,7 +204,7 @@ export default function App() {
       window.removeEventListener('blur', blur);
       document.removeEventListener('visibilitychange', hidden);
     };
-  }, [action, announceStage, askReset, focusView, markKey, resetOpen, sound]);
+  }, [action, announceStage, askReset, focusView, markKey, pickSupply, resetOpen, sound]);
 
   const toggleSound = () => {
     sound.unlock();
@@ -186,7 +227,7 @@ export default function App() {
 
   const touchInput = (key: Direction | 'fire', down: boolean) => {
     const game = gameRef.current;
-    if (!game || resetOpen) return;
+    if (!game || resetOpen || game.view.mode === 'supply') return;
     if (down) {
       sound.unlock();
       if (game.view.mode === 'ready') { game.start(); announceStage(1); }
@@ -222,6 +263,7 @@ export default function App() {
           <div className="header-controls flex items-center">
             <span className="system-state"><i className="online-light" />SYSTEM ONLINE</span>
             <span className="header-separator" />
+            <button className="telemetry-export" onClick={exportTelemetry} aria-label="导出本机对局记录" title="导出本机对局记录（JSON，仅保存在本机）">导出记录</button>
             <button className={`audio-toggle ${soundOn ? 'is-on' : ''}`} onClick={toggleSound} aria-label={soundOn ? '关闭音效' : '开启音效'} aria-pressed={soundOn} title={soundOn ? '关闭街机音效' : '开启街机音效'}>
               <PixelIcon name={soundOn ? 'speaker' : 'muted'} size={17} /><span>音效{soundOn ? '开启' : '关闭'}</span>
             </button>
@@ -256,12 +298,43 @@ export default function App() {
                 <canvas ref={canvasRef} className="battle-canvas" tabIndex={0} aria-label="坦克大战战场，金色坦克为玩家，红色坦克为敌军" aria-describedby="play-instructions">您的浏览器需要支持 Canvas 才能显示战场。</canvas>
                 <div className="crt-lines" aria-hidden="true" />
                 {stageIntro > 0 && view.mode === 'playing' && <div className="stage-intro" key={stageIntro}><span>STAGE {pad(stageIntro)}</span><small>作战开始</small></div>}
+                {view.mode === 'supply' && view.supplyOffer && !resetOpen && (
+                  <div className="screen-overlay overlay-supply">
+                    <div className="overlay-content supply-content">
+                      <div className="overlay-kicker"><i />SUPPLY DROP<i /></div>
+                      <h3>战前配给</h3>
+                      <p>二选一，效果整局保留</p>
+                      <div className="supply-cards">
+                        {view.supplyOffer.map((card, i) => {
+                          const maxed = supplyCardMaxed(card, view.supplyTaken);
+                          return (
+                            <button key={card} type="button" className={`supply-card ${maxed ? 'is-maxed' : ''}`} onClick={() => pickSupply(card)}>
+                              <span className="supply-key">{i + 1}</span>
+                              <strong>{SUPPLY_CARD_LABELS[card].name}</strong>
+                              {maxed && <em className="supply-maxed">已满层</em>}
+                              <small>{SUPPLY_CARD_LABELS[card].detail}</small>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="supply-hint">按 1 / 2 选择</p>
+                    </div>
+                  </div>
+                )}
                 {overlayOpen && !resetOpen && (
                   <div className={`screen-overlay overlay-${view.mode}`}>
                     <div className="overlay-content">
                       <div className="overlay-kicker"><i />{view.mode === 'paused' ? 'SYSTEM PAUSED' : view.mode === 'cleared' ? 'MISSION COMPLETE' : 'GAME OVER'}<i /></div>
                       <h3>{view.mode === 'paused' ? '游戏暂停' : view.mode === 'cleared' ? '战区肃清' : view.baseAlive ? '战斗结束' : '基地失守'}</h3>
                       <p>{view.mode === 'paused' ? '战场已冻结，随时准备归队。' : view.mode === 'cleared' ? `第 ${pad(view.stage)} 关完成，基地防守成功。` : `到达关卡 ${pad(view.stage)} / 最终得分 ${pad(view.score, 6)}`}</p>
+                      {view.mode === 'cleared' && view.clearBreakdown && (
+                        <dl className="clear-breakdown">
+                          <div><dt>过关奖励</dt><dd>+{view.clearBreakdown.base}</dd></div>
+                          <div><dt>基地耐久 ×{view.baseDurability}</dt><dd>+{view.clearBreakdown.durability}</dd></div>
+                          <div><dt>剩余生命 ×{view.lives}</dt><dd>+{view.clearBreakdown.lives}</dd></div>
+                          <div><dt>合计</dt><dd>+{view.clearBreakdown.total}</dd></div>
+                        </dl>
+                      )}
                       <button className="arcade-button overlay-button" onClick={action}><PixelIcon name="play" size={16} />{actionLabels[view.mode]}<PixelIcon name="enter" size={16} /></button>
                     </div>
                   </div>
@@ -292,11 +365,29 @@ export default function App() {
               </section>
               <div className="player-stats">
                 <div className="stage-stat"><div className="stat-caption">关卡 <small>STAGE</small></div><div className="stage-value"><PixelIcon name="flag" size={22} /><b>{pad(view.stage)}</b></div></div>
-                <div className="lives-stat"><div className="stat-caption">生命 <small>LIVES</small></div><div className="lives-value" aria-label={`剩余 ${view.lives} 条生命`}>{Array.from({ length: 3 }, (_, i) => <PixelIcon key={i} name="tank" size={25} className={i >= view.lives ? 'empty-tank' : ''} />)}</div></div>
+                <div className="lives-stat"><div className="stat-caption">生命 <small>LIVES</small></div><div className="lives-value" aria-label={`剩余 ${view.lives} 条生命`}>{Array.from({ length: view.maxLives }, (_, i) => <PixelIcon key={i} name="tank" size={25} className={i >= view.lives ? 'empty-tank' : ''} />)}</div></div>
+              </div>
+              <div className="combat-stats">
+                <div className="fire-stat" aria-label={`火力等级 ${view.fireLevel}/${view.maxFireLevel}`}>
+                  <div className="stat-caption">火力 <small>FIRE</small></div>
+                  <div className="fire-value">{Array.from({ length: view.maxFireLevel }, (_, i) => <i key={i} className={`fire-pip ${i < view.fireLevel ? 'on' : ''}`} />)}</div>
+                </div>
+                <div className={`base-status ${view.baseAlert ? 'alert' : ''}`} aria-label={`基地耐久 ${view.baseDurability}/${view.baseMaxDurability}`}>
+                  <div className="stat-caption">基地 <small>BASE</small></div>
+                  <div className="base-value">{Array.from({ length: view.baseMaxDurability }, (_, i) => <PixelIcon key={i} name="shield" size={22} className={`base-pip ${i < view.baseDurability ? '' : 'empty'}`} />)}</div>
+                </div>
               </div>
               <section className="enemy-reserve" aria-label={`敌军剩余 ${view.remaining} 辆`}>
                 <div className="enemy-caption"><div className="stat-caption">敌军剩余 <small>ENEMY</small></div><span><b>{pad(view.remaining)}</b><i>/</i>{pad(view.total)}</span></div>
                 <div className="enemy-grid">{Array.from({ length: view.total }, (_, i) => <PixelIcon key={i} name="enemy" size={17} className={i >= view.remaining ? 'empty-tank' : ''} />)}</div>
+                <div className="next-wave" aria-label={waveLabel(view.nextWave)}>
+                  <span className="next-wave-label">下一波 <small>NEXT</small></span>
+                  <div className="next-wave-grid">
+                    {view.nextWave.length === 0
+                      ? <span className="next-wave-empty">无敌军增援</span>
+                      : view.nextWave.map((item, i) => <PixelIcon key={i} name="enemy" size={16} className={`${item.color === 'silver' ? 'is-silver' : ''} ${item.role === 'assault' ? 'is-assault' : ''}`} />)}
+                  </div>
+                </div>
               </section>
               <section className="control-guide" aria-labelledby="controls-title">
                 <div className="guide-heading"><div><PixelIcon name="keyboard" size={19} /><h3 id="controls-title">操作指南</h3></div><small>CONTROLS</small></div>
@@ -305,7 +396,7 @@ export default function App() {
                 <div className="key-row"><kbd className={`space-key ${heldKeys.has('fire') ? 'pressed' : ''}`}>SPACE</kbd><span>射击</span></div>
                 <div className="key-row"><kbd className={view.mode === 'paused' ? 'pressed' : ''}>P</kbd><span>暂停 / 继续</span></div>
               </section>
-              <div className="action-row"><button className={`arcade-button main-action ${view.mode === 'playing' ? 'pause-action' : ''}`} onClick={action}><PixelIcon name={view.mode === 'playing' ? 'pause' : 'play'} size={18} /><span>{actionLabels[view.mode]}</span><PixelIcon name="enter" className="action-enter" size={17} /></button><button className="reset-button" onClick={askReset} aria-label="重新开始游戏" title="重新开始 (R)"><PixelIcon name="reset" size={20} /></button></div>
+              <div className="action-row"><button className={`arcade-button main-action ${view.mode === 'playing' ? 'pause-action' : ''}`} onClick={action} disabled={view.mode === 'supply'}><PixelIcon name={view.mode === 'playing' ? 'pause' : 'play'} size={18} /><span>{actionLabels[view.mode]}</span><PixelIcon name="enter" className="action-enter" size={17} /></button><button className="reset-button" onClick={askReset} aria-label="重新开始游戏" title="重新开始 (R)"><PixelIcon name="reset" size={20} /></button></div>
             </div>
           </aside>
         </div>
@@ -316,7 +407,7 @@ export default function App() {
         </section>
       </main>
 
-      <footer className="page-width system-footer"><div><span className="footer-chip"><PixelIcon name="chip" size={15} /></span>PIXEL ARCADE SYSTEM <span className="footer-version">/ VER. 1.0</span></div><span className="footer-edition">FAMILY COMPUTER <b>/</b> 8-BIT EDITION <i className="footer-stripes" /></span></footer>
+      <footer className="page-width system-footer"><div><span className="footer-chip"><PixelIcon name="chip" size={15} /></span>PIXEL ARCADE SYSTEM <span className="footer-version">/ VER. 2.0</span></div><span className="footer-edition">FAMILY COMPUTER <b>/</b> 8-BIT EDITION <i className="footer-stripes" /></span></footer>
 
       <dialog ref={dialogRef} className="reset-dialog" onCancel={e => { e.preventDefault(); cancelReset(); }} onClick={e => { if (e.target === e.currentTarget) { const r = e.currentTarget.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) cancelReset(); } }} aria-labelledby="reset-title" aria-describedby="reset-description">
         <div className="dialog-heading"><span><PixelIcon name="reset" size={16} /> SYSTEM RESET</span><button onClick={cancelReset} aria-label="关闭确认窗口"><PixelIcon name="close" size={15} /></button></div>
