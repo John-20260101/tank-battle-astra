@@ -1,6 +1,10 @@
 # PIXEL ARCADE | 坦克大战
 
-FC 风格的网页坦克大战，使用 React、TypeScript、Canvas 2D 与 Tailwind CSS 制作。战场、坦克、树冠、鹰徽与爆炸均由像素绘图生成，音效由 Web Audio 合成，不依赖 ROM、游戏服务或外部素材请求。
+使用 React、TypeScript、Canvas 2D 与 Tailwind CSS 制作的 FC 风格网页坦克大战。战场、坦克、树冠、鹰徽与爆炸均由像素绘图生成，音效由 Web Audio 合成，不依赖 ROM、游戏服务或外部素材请求。
+
+**在线试玩：** <https://john-20260101.github.io/tank-battle-astra/>
+
+> 由 GitHub Pages 托管。`main` 分支更新后会自动重新构建并发布（见 `.github/workflows/deploy-pages.yml`）。
 
 ## 快速开始
 
@@ -26,7 +30,13 @@ npm run build    # 生产构建，产物在 dist/
 npm run preview  # 本地预览生产构建，默认 http://localhost:4173
 ```
 
-`dist/` 可部署到任意静态托管服务。如站点挂在子路径下（例如 `https://<用户名>.github.io/<仓库名>/`），需要在 `vite.config.ts` 中设置 `base`，并同步检查 `src/index.css` 中以 `/fonts/` 开头的字体绝对路径。
+`dist/` 可部署到任意静态托管服务，站点根路径或子路径均可：`vite.config.ts` 已设置相对路径 `base: "./"`，构建时字体、图标等资源路径会自动改写为相对引用。
+
+### 在线部署（GitHub Pages）
+
+- 仓库 Settings → Pages 的 Build and deployment 来源为 **GitHub Actions**。
+- 推送 `main` 分支（或手动触发 `Deploy to GitHub Pages` 工作流）后，Actions 会执行 `npm ci`、`npm run build` 并把 `dist/` 发布到 <https://john-20260101.github.io/tank-battle-astra/>。
+- 工作流文件：`.github/workflows/deploy-pages.yml`。
 
 ## 操作说明
 
@@ -121,9 +131,10 @@ npm run preview  # 本地预览生产构建，默认 http://localhost:4173
 
 ```text
 .
+├── .github/workflows/deploy-pages.yml  # GitHub Pages 自动构建与发布
 ├── index.html                 # 页面入口与字体预加载
 ├── package.json               # 依赖与脚本（dev / build / preview）
-├── vite.config.ts             # Vite 配置（React、Tailwind、单文件构建插件）
+├── vite.config.ts             # Vite 配置（相对 base、React、Tailwind、单文件构建插件）
 ├── public/
 │   ├── favicon.svg
 │   └── fonts/                 # 本地字体子集及开源许可文件
